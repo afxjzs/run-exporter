@@ -109,8 +109,9 @@ entry to `retiredLabels`; any document that still names it must then say where i
 
 - **Anything involving the paired Apple Watch — installing, launching, payloads, reachability,
   `devicectl`** → [docs/WATCH_DEVELOPMENT.md](docs/WATCH_DEVELOPMENT.md) for this project's
-  procedure, then the global Xcode playbook's §3 (listed in `~/.claude/CLAUDE.md`; its title does not
-  suggest it). **The Mac cannot reach this Watch**; everything goes through the phone, and the watch
+  procedure, then the [ios-field-notes](https://github.com/afxjzs/ios-field-notes) kit's
+  `apple-watch/` topic (locally `~/dev/projects/ios-field-notes/apple-watch/INDEX.md`). General
+  iOS and watch lessons learned here go into that kit; this repo keeps RunExporter specifics. **The Mac cannot reach this Watch**; everything goes through the phone, and the watch
   app's event log is readable from `Documents/watch-events.log` on the phone. **Any install, phone
   or Watch, can turn the Watch's Workout Routes off** (WATCH_DEVELOPMENT.md §2); the Watch's
   per-type Health check and launch decision are `WatchHealthAccess`.

@@ -95,7 +95,7 @@ only in the phone's log (§4). Codes seen so far:
 |---|---|---|
 | `0xe8008015` "A valid provisioning profile for this executable was not found" | The Watch is not in the profile | §1 |
 | `0xe8008017` "A signed resource has been added, modified, or deleted" | An incremental build put a new profile in without re-signing | Build clean. Verify the **nested** app with `codesign --verify --strict "<…>/Watch/RunExporterWatch Watch App.app"` — checking the outer app with `--deep` passed this broken build |
-| "This app could not be installed at this time" | Missing app icon | See the Xcode playbook, `~/.claude/docs/ios-xcode-project-playbook.md` §3 |
+| "This app could not be installed at this time" | Missing app icon | See [ios-field-notes: watch app with no icon](https://github.com/afxjzs/ios-field-notes/blob/main/apple-watch/companion-target-setup.md#a-watch-app-with-no-icon-wont-install) |
 
 ---
 

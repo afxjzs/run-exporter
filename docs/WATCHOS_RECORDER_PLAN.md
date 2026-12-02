@@ -94,8 +94,8 @@ have concluded there was nothing on disk and started over.
 **What has not happened is the measurement.** `BackgroundExecutionProbe` exists to answer the single
 question everything after stage 2 rests on: does an `HKWorkoutSession` grant real background
 execution, so a timer keeps firing with the wrist down? It has never run, because `devicectl` times
-out on the paired Series 5 even when it lists as `available (paired)` — see the Xcode playbook's §3,
-listed in the global `~/.claude/CLAUDE.md`. **If the probe fails, stop.** Building stages 3–6 on an
+out on the paired Series 5 even when it lists as `available (paired)` — see the Xcode playbook's §3, now
+[apple-watch/](https://github.com/afxjzs/ios-field-notes/blob/main/apple-watch/INDEX.md) in the ios-field-notes kit. **If the probe fails, stop.** Building stages 3–6 on an
 unverified assumption is the most expensive mistake available here.
 
 ---
