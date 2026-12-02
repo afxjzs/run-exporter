@@ -60,6 +60,8 @@ final class WatchLogForwarder {
     static let shared = WatchLogForwarder()
 
     private var pending: [String] = []
+    /// Only the newest report is worth sending; an older one is replaced, not queued.
+    private var pendingReport: Data?
     private var isActivated = false
     private lazy var bridge = WatchLogForwarderBridge(owner: self)
 
@@ -85,6 +87,24 @@ final class WatchLogForwarder {
         WCSession.default.transferUserInfo([WatchLogTransfer.key: [line]])
     }
 
+    /// Sends what this app may do to the phone's Settings → Health & GPS access. A report that
+    /// cannot be encoded is logged, which reaches the phone's copy of this log instead.
+    func send(_ report: WatchAccessReport) {
+        let data: Data
+        do {
+            data = try report.encoded()
+        } catch {
+            WatchEventLog.shared.record(
+                "\(WatchLogMarkers.errorPrefix)access report could not be encoded: \(error.localizedDescription)")
+            return
+        }
+        guard isActivated else {
+            pendingReport = data
+            return
+        }
+        WCSession.default.transferUserInfo([WatchAccessTransfer.key: data])
+    }
+
     fileprivate func activationCompleted(_ state: WCSessionActivationState, error: String?) {
         if let error {
             // Recorded locally; it cannot be forwarded, which is exactly what it reports.
@@ -102,6 +122,10 @@ final class WatchLogForwarder {
         if !pending.isEmpty {
             WCSession.default.transferUserInfo([WatchLogTransfer.key: pending])
             pending.removeAll()
+        }
+        if let pendingReport {
+            WCSession.default.transferUserInfo([WatchAccessTransfer.key: pendingReport])
+            self.pendingReport = nil
         }
     }
 }

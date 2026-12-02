@@ -38,6 +38,20 @@ final class WatchLink: NSObject {
     /// those files are how a failed Watch run gets diagnosed afterwards.
     private(set) var fileError: String?
 
+    /// What the Watch app last said it may do, and when it arrived (phone clock); nil until a Watch
+    /// app new enough to send one has. Kept across launches: it arrives whenever the Watch checks,
+    /// usually not while Settings is open.
+    private(set) var watchAccess: ReceivedWatchAccess?
+    /// Why a stored or received report could not be read; shown beside it, never dropped.
+    private(set) var watchAccessProblem: String?
+
+    struct ReceivedWatchAccess: Codable, Equatable {
+        var report: WatchAccessReport
+        var receivedAt: Date
+    }
+
+    @ObservationIgnored private static let watchAccessKey = "watchAccessReport"
+
     /// Both pulled with `devicectl device copy from … --source Documents/<name>`.
     @ObservationIgnored private let phoneLogFile = DiagnosticLogFile.inDocuments(named: "watch-link-phone.log")
     @ObservationIgnored private let watchLogFile = DiagnosticLogFile.inDocuments(named: "watch-events.log")
@@ -51,6 +65,13 @@ final class WatchLink: NSObject {
 
     override init() {
         super.init()
+        if let stored = UserDefaults.standard.data(forKey: Self.watchAccessKey) {
+            do {
+                watchAccess = try JSONDecoder().decode(ReceivedWatchAccess.self, from: stored)
+            } catch {
+                watchAccessProblem = "The Watch's last access report could not be read: \(error.localizedDescription)"
+            }
+        }
         // WatchConnectivity carries the watch's event log here (see `WatchLogTransfer`). Activated
         // at launch because queued transfers are delivered to an activated session.
         if WCSession.isSupported() {
@@ -429,6 +450,10 @@ final class WatchLink: NSObject {
                     if latestStatus == nil {
                         log("First status from the watch")
                     }
+                    // Logged when it changes, so the phone's log says when a run lost or gained GPS.
+                    if latestStatus == nil || latestStatus?.route != status.route {
+                        log("Watch GPS: \(status.route.map { "\($0)" } ?? "not reported by this Watch build")")
+                    }
                     latestStatus = status
                     latestStatusReceivedAt = now
                     // A status arriving proves the link works again: resend where the run is now.
@@ -516,6 +541,26 @@ final class WatchLink: NSObject {
         log(text, isError: true)
     }
 
+    fileprivate func receivedWatchAccess(_ data: Data) {
+        let received: ReceivedWatchAccess
+        do {
+            received = ReceivedWatchAccess(report: try WatchAccessReport.decode(data), receivedAt: Date())
+        } catch {
+            watchAccessProblem = "A report from the Watch could not be read: \(error.localizedDescription). "
+                + "The Watch and phone apps may be different builds."
+            log("Watch access report could not be decoded: \(error.localizedDescription)", isError: true)
+            return
+        }
+        watchAccess = received
+        watchAccessProblem = nil
+        log("Watch access report: \(received.report.problems.isEmpty ? "no problems" : received.report.problems.joined(separator: " | "))")
+        do {
+            UserDefaults.standard.set(try JSONEncoder().encode(received), forKey: Self.watchAccessKey)
+        } catch {
+            watchAccessProblem = "The Watch's report could not be kept for next time: \(error.localizedDescription)"
+        }
+    }
+
     // MARK: - Helpers
 
     private func log(_ text: String, isError: Bool = false) {
@@ -571,6 +616,16 @@ private final class PhoneConnectivityBridge: NSObject, WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+        if let report = userInfo[WatchAccessTransfer.key] {
+            guard let data = report as? Data else {
+                Task { @MainActor [weak owner] in
+                    owner?.connectivityProblem("Received a watch access report that is not data")
+                }
+                return
+            }
+            Task { @MainActor [weak owner] in owner?.receivedWatchAccess(data) }
+            return
+        }
         guard let value = userInfo[WatchLogTransfer.key] else {
             let keys = userInfo.keys.sorted().joined(separator: ", ")
             Task { @MainActor [weak owner] in

@@ -95,6 +95,10 @@ struct WatchStatus: Codable, Equatable, Sendable {
     /// `Codable` reads a missing optional as nil, so the two builds still talk.
     var heartRateSampledAt: Date?
     var origin: WatchWorkoutOrigin
+    /// The Watch's GPS route right now. Nil from a watch app built before it existed (2026-12-02),
+    /// read as "not reported", never as recording: a real run found 2026-12-02 lost its whole route while
+    /// the phone, told nothing, showed nothing wrong.
+    var route: WatchRouteState? = nil
 }
 
 /// Whether a live heart rate may be shown as current (aerobic spec §6): a run screen must never
@@ -221,6 +225,12 @@ enum WatchLogTransfer {
     /// `userInfo` key; the value is `[String]`, oldest first, each line already timestamped on the
     /// watch's clock.
     static let key = "watchEventLog"
+}
+
+/// The Watch's access report travelling to the phone, on the same channel as its log.
+enum WatchAccessTransfer {
+    /// `userInfo` key; the value is a `WatchAccessReport` as JSON `Data`.
+    static let key = "watchAccessReport"
 }
 
 /// Wire format: `{"version": 2, "kind": "ping", "body": {…}}`.

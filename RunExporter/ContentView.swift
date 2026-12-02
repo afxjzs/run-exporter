@@ -41,7 +41,7 @@ struct ContentView: View {
             }
             .tabItem { Label("History", systemImage: "calendar") }
 
-            NavigationStack { SettingsView() }
+            NavigationStack { SettingsView(logger: logger) }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .task {

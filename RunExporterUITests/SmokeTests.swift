@@ -204,6 +204,26 @@ final class SmokeTests: XCTestCase {
                           "The card should say it was clipped; it reads \"\(clipped.label)\"")
             snapshot("A run clipped to its timer")
         }
+
+        // The Export screen's "Health Access Granted" turned green once the app had asked, and
+        // never checked anything. This screen reports only what it read just now.
+        step("Settings: Health & GPS access reads the last run, and knows nothing of a Watch it never heard from") {
+            tapTab("Settings")
+            let access = app.buttons["Health & GPS access"]
+            scroll(to: access, in: app.collectionViews.firstMatch)
+            expect(access, "the Health & GPS access link in Settings")
+            access.tap()
+            let routeRead = app.staticTexts.matching(NSPredicate(
+                format: "label BEGINSWITH %@ AND label CONTAINS %@", "Route read", "GPS points")).firstMatch
+            expect(routeRead, "the newest run's route, read just now, with its point count")
+            let heartRead = app.staticTexts.matching(NSPredicate(
+                format: "label BEGINSWITH %@ AND label CONTAINS %@", "Heart rate read", "readings")).firstMatch
+            expect(heartRead, "the newest run's heart rate, read just now, with its count")
+            // The simulator has no Watch: said as such, never shown as allowed.
+            expect(app.staticTexts["No report from the Watch yet"], "the Watch's access, unknown")
+            expect(app.buttons["Ask for Health access again"], "the way to bring the Health sheet back")
+            snapshot("Health and GPS access")
+        }
     }
 
     func testWalkThroughTheApp() {

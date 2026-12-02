@@ -80,10 +80,10 @@ struct ExportView: View {
             }
             .disabled(viewModel.isExporting || !viewModel.isHealthAvailable)
         } footer: {
-            // Granted is one quiet line; anything else gets its own section below.
+            // This used to be a green "Health access" check, shown once the app had asked: it
+            // checked nothing. The real check reads Health; it lives in Settings.
             if viewModel.isHealthAvailable && viewModel.permissionRequested {
-                Label("Health access", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                Text("Data missing? Check Settings → Health & GPS access.")
             }
         }
     }

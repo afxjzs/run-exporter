@@ -6,6 +6,10 @@ struct SettingsView: View {
     @Environment(LoggerStore.self) private var store
     @Environment(LoggerDefaults.self) private var defaults
     @Environment(AudioCueEngine.self) private var audio
+    @Environment(WatchLink.self) private var watchLink
+
+    /// Nil only for the moment before the app has made it; the access screen needs it to read Health.
+    let logger: RunLoggerModel?
 
     var body: some View {
         @Bindable var defaults = defaults
@@ -15,6 +19,23 @@ struct SettingsView: View {
                 Section("Settings that could not be read") {
                     ForEach(defaults.configurationIssues, id: \.self) { issue in
                         Label(issue, systemImage: "exclamationmark.triangle.fill")
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            if let logger {
+                Section {
+                    NavigationLink {
+                        HealthAccessView(logger: logger)
+                    } label: {
+                        Label("Health & GPS access", systemImage: "heart.text.square")
+                    }
+                    // The one thing known without checking: the Watch's last report found a problem.
+                    if let problems = watchLink.watchAccess?.report.problems, !problems.isEmpty {
+                        Label("The Watch reported a problem. Open Health & GPS access.",
+                              systemImage: "exclamationmark.triangle.fill")
                             .font(.footnote)
                             .foregroundStyle(.orange)
                     }

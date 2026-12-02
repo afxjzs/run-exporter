@@ -190,9 +190,36 @@ final class RunLoggerModel {
 
     // MARK: - History
 
-    /// Routes already read, by workout. A route never changes once a workout is saved, and reading
-    /// one means a Health query per card, so each is read once per launch.
-    private var routes: [UUID: RouteLoad] = [:]
+    /// History's route reads, two at a time. A route, or a run with none, is read once per launch;
+    /// a failed read is logged to `Documents/history-routes-phone.log` and read again the next time
+    /// its card appears (`RouteLoader`).
+    @ObservationIgnored private lazy var routes = RouteLoader(
+        limit: 2,
+        read: { [unowned self] run, window in
+            #if DEBUG
+            // The fixture seeds every run's route; anything else reads no Health while it is on.
+            if UITesting.historyFixture { return .noRoute }
+            #endif
+            return await self.health.route(forWorkout: run, within: window)
+        },
+        log: { line in RunLoggerModel.logRouteFailure(line) })
+
+    private static let routeLog = DiagnosticLogFile.inDocuments(named: "history-routes-phone.log")
+
+    /// The card already shows the failure; this keeps a record of it for diagnosis. A record that
+    /// cannot be written goes to the system log instead, said as such.
+    private static func logRouteFailure(_ line: String) {
+        guard let routeLog else {
+            NSLog("RunExporter: no Documents folder, route failure not saved: %@", line)
+            return
+        }
+        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: true))
+        do {
+            try routeLog.append("\(stamp)  \(line)")
+        } catch {
+            NSLog("RunExporter: could not save route failure (%@): %@", error.localizedDescription, line)
+        }
+    }
 
     /// The runs History shows: running workouts only, newest first, each with its kind, plan name
     /// and whether it is logged.
@@ -322,18 +349,144 @@ final class RunLoggerModel {
         return saveAndRecord()
     }
 
-    /// The run's route, read once and then kept. Never throws: a route that cannot be read comes
-    /// back as `.failed` with the reason, to be shown on the card. Only the timer's part, for a run
-    /// whose Watch kept recording (`RunClip`).
+    /// The run's route. Never throws: a route that cannot be read comes back as `.failed` with the
+    /// reason, to be shown on the card, and is read again next time (`RouteLoader`). Only the
+    /// timer's part, for a run whose Watch kept recording (`RunClip`).
     func route(for workout: HealthKitManager.WorkoutSummary) async -> RouteLoad {
-        if let known = routes[workout.uuid] { return known }
-        #if DEBUG
-        if UITesting.historyFixture { return .noRoute }
-        #endif
         let clip = allHistoryRuns().first(where: { $0.id == workout.uuid })?.clip
-        let loaded = await health.route(forWorkout: workout.uuid, within: clip)
-        routes[workout.uuid] = loaded
-        return loaded
+        return await routes.route(for: workout.uuid, within: clip)
+    }
+
+    // MARK: - Health & GPS access (Settings)
+
+    /// One finding on Settings → Health & GPS access.
+    struct AccessLine: Equatable {
+        var text: String
+        var isProblem: Bool
+    }
+
+    /// How many of the newest runs the route check tries before saying none had a route.
+    static let accessCheckRuns = 5
+
+    /// Reads the newest runs' route and heart rate **now**, the only proof that reading works:
+    /// HealthKit never says whether a type may be read. The Export screen's old "Health Access
+    /// Granted" turned green once the app had asked, and checked nothing.
+    ///
+    /// The route is read directly, past `RouteLoader`, so a route kept from earlier in the launch
+    /// cannot stand in for a read that works now.
+    func checkHealthReads() async -> (route: AccessLine, heartRate: AccessLine) {
+        let runs = Array(historyRuns().prefix(Self.accessCheckRuns))
+        guard let newest = runs.first else {
+            let none = AccessLine(text: "Nothing to read yet: no runs in Health from the last "
+                                  + "\(Self.historyHours / 24) days.", isProblem: false)
+            return (none, none)
+        }
+        return (await checkRouteRead(runs), await checkHeartRateRead(newest))
+    }
+
+    private func checkRouteRead(_ runs: [HistoryRun]) async -> AccessLine {
+        for run in runs {
+            let day = HistoryWeeks.day.string(from: run.workout.startDate)
+            let read: RouteLoad
+            #if DEBUG
+            if UITesting.historyFixture {
+                read = await routes.route(for: run.id, within: nil)
+            } else {
+                read = await health.route(forWorkout: run.id)
+            }
+            #else
+            read = await health.route(forWorkout: run.id)
+            #endif
+            switch read {
+            case .points(let points):
+                return AccessLine(text: "Route read from your \(day) run: \(points.count) GPS points.",
+                                  isProblem: false)
+            case .failed(let reason):
+                return AccessLine(text: "Route from your \(day) run could not be read: \(reason)",
+                                  isProblem: true)
+            case .noRoute:
+                continue
+            }
+        }
+        return AccessLine(text: "None of your last \(runs.count) runs has a GPS route to read. If they "
+                          + "were outdoors, the Watch recorded no route: see Apple Watch below.",
+                          isProblem: true)
+    }
+
+    private func checkHeartRateRead(_ run: HistoryRun) async -> AccessLine {
+        let day = HistoryWeeks.day.string(from: run.workout.startDate)
+        let read: WorkoutSamples
+        #if DEBUG
+        if UITesting.historyFixture {
+            guard let seeded = samples[run.id] else {
+                return AccessLine(text: "The History fixture has no samples for this run.", isProblem: true)
+            }
+            read = seeded
+        } else {
+            switch await freshSamples(run.id) {
+            case .success(let fresh): read = fresh
+            case .failure(let problem): return AccessLine(text: problem.message, isProblem: true)
+            }
+        }
+        #else
+        switch await freshSamples(run.id) {
+        case .success(let fresh): read = fresh
+        case .failure(let problem): return AccessLine(text: problem.message, isProblem: true)
+        }
+        #endif
+        guard !read.heartRate.isEmpty else {
+            return AccessLine(text: "Heart rate read from your \(day) run: no readings. If the Watch "
+                              + "was on, heart rate may not be readable: see Ask again below.",
+                              isProblem: true)
+        }
+        return AccessLine(text: "Heart rate read from your \(day) run: \(read.heartRate.count) readings.",
+                          isProblem: false)
+    }
+
+    /// Heart rate and distance read from Health now, not from what History kept.
+    private func freshSamples(_ run: UUID) async -> Result<WorkoutSamples, SamplesProblem> {
+        do {
+            guard let read = try await health.fetchWorkoutSamples(uuid: run) else {
+                return .failure(SamplesProblem(message: "Your newest run is no longer in Health."))
+            }
+            return .success(read)
+        } catch {
+            return .failure(SamplesProblem(message: "Heart rate could not be read: \(error.localizedDescription)"))
+        }
+    }
+
+    /// Whether this phone may start the Watch's workout, which needs permission to write workouts.
+    func workoutSharingLine() -> AccessLine {
+        switch health.workoutSharingStatus() {
+        case .sharingAuthorized:
+            return AccessLine(text: "Starting the Watch's workout: allowed.", isProblem: false)
+        case .sharingDenied:
+            return AccessLine(text: "Starting the Watch's workout: not allowed. Turn on Workouts under "
+                              + "Settings → Health → Data Access & Devices → RunExporter.", isProblem: true)
+        case .notDetermined:
+            return AccessLine(text: "Starting the Watch's workout: not asked yet.", isProblem: true)
+        @unknown default:
+            return AccessLine(text: "Starting the Watch's workout: HealthKit gave an answer this build "
+                              + "does not know.", isProblem: true)
+        }
+    }
+
+    /// Shows the Health sheet when something on it is unanswered. When nothing is, HealthKit will not
+    /// show it again, so this says where answers are changed instead of pretending to ask.
+    func askForHealthAccessAgain() async -> AccessLine {
+        do {
+            guard try await health.healthSheetWouldShow() else {
+                return AccessLine(text: "Every Health question has an answer, so iOS won't ask again. To "
+                                  + "change one: Settings → Health → Data Access & Devices → RunExporter.",
+                                  isProblem: false)
+            }
+            if let logProblem = try await health.requestAuthorization(context: "Settings, Ask again") {
+                return AccessLine(text: "Asked. " + logProblem, isProblem: true)
+            }
+            return AccessLine(text: "Asked. The checks above have been run again.", isProblem: false)
+        } catch {
+            return AccessLine(text: "Could not ask: \(error.localizedDescription)", isProblem: true)
+        }
     }
 
     /// Drawn card maps, so a card redrawn by scrolling, filtering or regrouping shows its map at
@@ -421,7 +574,7 @@ final class RunLoggerModel {
             }
             historyFixtureSeeded = true
             recentWorkouts = seeded.workouts
-            routes = seeded.routes
+            routes.seed(seeded.routes)
             samples = seeded.samples
         }
         reloadLoggedUUIDs()

@@ -73,6 +73,13 @@ final class WatchWorkoutController: NSObject {
     private(set) var routeStatus = "off" {
         didSet { WatchEventLog.shared.record("route: \(routeStatus)") }
     }
+    /// The same answer as `routeStatus`, as the phone is sent it in every status.
+    @ObservationIgnored private var routeState: WatchRouteState = .off(reason: "no run")
+    /// The run's launch found Workout Routes allowed, so GPS may start once location is allowed
+    /// (`WatchRouteStart`).
+    @ObservationIgnored private var healthAllowsRoute = false
+    /// The last Health answers read, for the access report sent when location changes.
+    @ObservationIgnored private var lastHealthAccess: WatchHealthAccess?
     /// What happened to this run's GPS points: stored, and refused. Not observed: it is read only
     /// inside this type, to build the save line. Observed, it redrew the watch on every GPS batch.
     @ObservationIgnored private var routeTally = RouteTally()
@@ -154,11 +161,22 @@ final class WatchWorkoutController: NSObject {
                                        workouts: sharing(HKObjectType.workoutType()),
                                        routes: sharing(HKSeriesType.workoutRoute()))
         WatchEventLog.shared.record(access.logLine)
+        lastHealthAccess = access
+        reportAccess()
         // Which type is unanswered, not just that one is (`HealthAccessProbe`). Watch Settings has
         // shown every toggle on while this check said a sheet would appear.
         let types = await HealthAccessProbe.describe(store: store, share: Self.shareTypes, read: Self.readTypes)
         WatchEventLog.shared.record("Health types: \(types)")
         return access
+    }
+
+    /// Tells the phone's Settings → Health & GPS access what this app may do. Only once Health has
+    /// been read: a report with a guessed Health answer would show the phone something unchecked.
+    private func reportAccess() {
+        guard let lastHealthAccess else { return }
+        WatchLogForwarder.shared.send(WatchAccessReport(
+            sentAt: Date(), build: WatchBuildInfo.label, health: lastHealthAccess,
+            location: WatchAccessReport.Location(locationManager.authorizationStatus)))
     }
 
     private func sharing(_ type: HKObjectType) -> WatchHealthAccess.Sharing {
@@ -242,6 +260,7 @@ final class WatchWorkoutController: NSObject {
         case .startWithoutRoute(let reason):
             recordRoute = false
             routeStatus = "no GPS route: \(reason)"
+            routeState = .off(reason: reason)
         case .stop(let reason):
             step = "stopped"
             lastError = reason
@@ -292,6 +311,7 @@ final class WatchWorkoutController: NSObject {
             return
         }
 
+        healthAllowsRoute = recordRoute
         if recordRoute { startRoute() }
         step = "connecting to iPhone"
         await startMirroring()
@@ -326,17 +346,23 @@ final class WatchWorkoutController: NSObject {
         case .authorizedWhenInUse, .authorizedAlways:
             break
         case .notDetermined:
+            // Starts by itself if location is allowed during the run (`locationAuthorizationChanged`).
             routeStatus = "no GPS: location permission not asked yet — open the app once"
+            routeState = .off(reason: "location permission not answered on the Watch. Open "
+                              + "RunExporter on the Watch and allow location; GPS starts when you do.")
             return
         case .denied, .restricted:
             routeStatus = "no GPS: location access is off for this app"
+            routeState = .off(reason: "location is off for RunExporter on the Watch")
             return
         @unknown default:
             routeStatus = "no GPS: unknown location permission (\(locationManager.authorizationStatus.rawValue))"
+            routeState = .off(reason: "unknown location permission (\(locationManager.authorizationStatus.rawValue))")
             return
         }
         guard let routeBuilder = builder.seriesBuilder(for: HKSeriesType.workoutRoute()) as? HKWorkoutRouteBuilder else {
             routeStatus = "no GPS: HealthKit gave no route builder"
+            routeState = .off(reason: "HealthKit gave no route builder")
             return
         }
         self.routeBuilder = routeBuilder
@@ -346,6 +372,7 @@ final class WatchWorkoutController: NSObject {
         locationManager.distanceFilter = kCLDistanceFilterNone
         locationManager.startUpdatingLocation()
         routeStatus = "waiting for GPS"
+        routeState = .waiting
     }
 
     private func stopRoute() {
@@ -369,7 +396,10 @@ final class WatchWorkoutController: NSObject {
                 // 1 Hz, and that `didSet` writes the whole log array to UserDefaults and queues one
                 // `WCSession.transferUserInfo` per line — on the order of 1,800 of each in a
                 // half-hour run, on a Series 5 that is also recording the workout.
-                if !self.routeStatus.hasPrefix("recording") { self.routeStatus = "recording" }
+                if !self.routeStatus.hasPrefix("recording") {
+                    self.routeStatus = "recording"
+                    self.routeState = .recording
+                }
             } catch {
                 // The same cost as above, on the failure path: a refusal is usually every batch.
                 // The first is logged and shown; the rest are counted and reported at the save.
@@ -377,6 +407,7 @@ final class WatchWorkoutController: NSObject {
                     self.lastError = "Could not add GPS points to the route: \(first). "
                         + "Further refusals are counted, not logged."
                     self.routeStatus = "GPS points refused by HealthKit: \(first)"
+                    self.routeState = .refused(reason: first)
                 }
             }
         }
@@ -388,6 +419,14 @@ final class WatchWorkoutController: NSObject {
 
     fileprivate func locationAuthorizationChanged(_ status: CLAuthorizationStatus) {
         WatchEventLog.shared.record("location permission: \(status.rawValue)")
+        reportAccess()
+        // A real run found 2026-12-02: allowed during the run, and GPS never started.
+        if WatchRouteStart.onLocationPermission(status, isRunning: isRunning,
+                                                routeStarted: routeBuilder != nil,
+                                                healthAllowsRoute: healthAllowsRoute) {
+            WatchEventLog.shared.record("location allowed during the run: starting GPS")
+            startRoute()
+        }
     }
 
     // MARK: - Phases from the phone
@@ -578,7 +617,7 @@ final class WatchWorkoutController: NSObject {
         guard let startedAt, let origin else { return }
         send(.status(WatchStatus(sentAt: Date(), sessionStartedAt: startedAt,
                                  heartRate: heartRate, heartRateSampledAt: heartRateSampledAt,
-                                 origin: origin))) { [weak self] in
+                                 origin: origin, route: routeState))) { [weak self] in
             self?.statusesSent += 1
         }
     }

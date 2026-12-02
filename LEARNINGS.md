@@ -365,6 +365,42 @@ lines) beside the Watch's forwarded log, same morning; times in `private/run-not
   what that device asked for, and the paired devices sync it, erasing the other half. The
   prediction to test is that both apps asking for Workout Routes with read *and* write ends it.
 
+### A phone install updated the Watch app by itself, and that reset its location permission (found 2026-12-02)
+
+Read from the Watch's forwarded log (`watch-events.log`); run times are in `private/run-notes.md`.
+
+- **The Watch app updated itself after a phone-only install.** `scripts/sideload.sh` installed
+  the phone app, and the same afternoon the Watch logged `process started` with the new build.
+  Nobody installed it on the Watch. The install log called the Watch "not updated", because only
+  the phone install was checked. watchOS installs a companion app's new version on its own; the
+  Watch's own log is the place to check, not the install script's output.
+- **That reinstall reset the Watch app's location permission, not its Health access.** The next
+  run's launch read every Health type answered and allowed, then `route: no GPS: location
+  permission not asked yet`. LEARNINGS above records installs resetting *Workout Routes*; this one
+  left Health alone and reset location.
+- **Allowing location during the run did nothing.** The sheet appeared on the Watch when its screen
+  came on, the log shows `location permission: 4` (allowed while in use), and the app only logged
+  it: `startRoute` ran once, at launch. The run saved with "no route". Fixed in the next build:
+  `WatchRouteStart` starts GPS when location is allowed mid-run.
+- **The phone showed nothing wrong the whole run.** The Watch's GPS state reached only its own
+  screen. Every `WatchStatus` now carries it (`WatchRouteState`), the phone's run screen shows it
+  when no route is recording, and the Watch reports its access to Settings → Health & GPS access
+  (`WatchAccessReport`).
+
+### History could not read routes the export read in full (found 2026-12-02)
+
+- **Measured:** on build `202611261544` most History cards said "Route sample existed but returned
+  zero valid locations". An export made on the phone the same day, through the same
+  `WorkoutRouteExporter.readRoutes`, read GPS points for every one of those runs. So the routes
+  were in Health and readable; what differed was how History asked.
+- **Known from the code:** every card read its route at the same moment (History's cards sit in a
+  non-lazy stack), heart-rate reads ran alongside, and the model kept the first answer, a failure
+  included, until the app was quit.
+- **Not measured:** that so many reads at once is why HealthKit returned no points. `RouteLoader`
+  now reads two at a time, reads a failure again next time, and logs every failure with how many
+  reads were running to `Documents/history-routes-phone.log`, so the next occurrence says whether
+  load is the cause.
+
 ---
 
 ## Audio cues

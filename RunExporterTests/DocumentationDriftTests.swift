@@ -87,6 +87,10 @@ final class DocumentationDriftTests: XCTestCase {
               citedBy: ["README.md"]),
         .init(text: "Watch kept recording",
               citedBy: ["README.md"]),
+        .init(text: "Health & GPS access",
+              citedBy: ["README.md"]),
+        .init(text: "Ask for Health access again",
+              citedBy: ["README.md"]),
     ]
 
     // MARK: - Locating the repository

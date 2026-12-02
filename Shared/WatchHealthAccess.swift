@@ -1,5 +1,6 @@
 import Foundation
 import HealthKit
+import CoreLocation
 
 /// The Health types the Watch app asks for. One list, used both when asking up front and when
 /// checking at launch, so the two cannot drift apart: the first link test stalled when the link
@@ -108,9 +109,9 @@ enum HealthAccessProbe {
 /// read heart rate, only whether it may write. That is a privacy rule, not an omission.
 ///
 /// In `Shared/` so the phone's test target can reach it; only the watch calls it.
-struct WatchHealthAccess: Equatable {
-    enum Request: Equatable { case unanswered, answered, unknown }
-    enum Sharing: Equatable { case notDetermined, denied, authorized }
+struct WatchHealthAccess: Equatable, Codable, Sendable {
+    enum Request: String, Equatable, Codable, Sendable { case unanswered, answered, unknown }
+    enum Sharing: String, Equatable, Codable, Sendable { case notDetermined, denied, authorized }
 
     var request: Request
     /// `HKObjectType.workoutType()`. Without it nothing the run records can be saved.
@@ -200,5 +201,134 @@ struct RouteTally: Equatable {
     var result: Result {
         if pointsInserted == 0 { return .none }
         return refusedBatches > 0 ? .incomplete : .complete
+    }
+}
+
+/// The Watch's GPS route during a run, sent to the phone in every `WatchStatus`.
+///
+/// Until 2026-12-02 only the Watch's own screen said anything about GPS. A real run, found that day,
+/// started with the Watch's location permission reset by a reinstall and saved no route, while the
+/// phone, the screen the runner looks at, showed nothing wrong. `WatchRouteStateTests`.
+enum WatchRouteState: Codable, Equatable, Sendable {
+    /// At least one batch of points has been stored.
+    case recording
+    /// GPS is on and nothing has been stored yet: normal for the first seconds of a run.
+    case waiting
+    /// This run is recording no route, and why.
+    case off(reason: String)
+    /// GPS is on and HealthKit is refusing its points.
+    case refused(reason: String)
+
+    struct PhoneLine: Equatable {
+        var text: String
+        var isWarning: Bool
+    }
+
+    /// What the phone's run screen says about the Watch's GPS; nil when there is nothing to say.
+    /// A nil state comes from a Watch built before it reported one: said as unknown, never as fine.
+    static func phoneLine(_ state: WatchRouteState?) -> PhoneLine? {
+        guard let state else {
+            return PhoneLine(text: "Watch GPS not reported · update the Watch app", isWarning: false)
+        }
+        switch state {
+        case .recording:
+            return nil
+        case .waiting:
+            return PhoneLine(text: "Watch GPS: waiting for a fix", isWarning: false)
+        case .off(let reason):
+            return PhoneLine(text: "No GPS route on the Watch: \(reason)", isWarning: true)
+        case .refused(let reason):
+            return PhoneLine(text: "The Watch's GPS points are being refused: \(reason)", isWarning: true)
+        }
+    }
+}
+
+/// What the Watch app may do, as it last checked, sent to the phone for Settings → Health & GPS
+/// access.
+///
+/// Until 2026-12-02 the Watch's answers were in its own log only. On a real run, found that day, its location
+/// permission had come back unanswered after a reinstall, the run saved no route, and every
+/// answer the phone could see read allowed. Sent over `WCSession.transferUserInfo`
+/// (`WatchAccessTransfer`), which the system queues and delivers with no run going.
+/// `WatchAccessReportTests`.
+struct WatchAccessReport: Codable, Equatable, Sendable {
+    enum Location: String, Codable, Equatable, Sendable {
+        case notAnswered, denied, restricted, whileUsing, always, unknown
+
+        init(_ status: CLAuthorizationStatus) {
+            switch status {
+            case .notDetermined: self = .notAnswered
+            case .denied: self = .denied
+            case .restricted: self = .restricted
+            case .authorizedWhenInUse: self = .whileUsing
+            case .authorizedAlways: self = .always
+            @unknown default: self = .unknown
+            }
+        }
+
+        var words: String {
+            switch self {
+            case .notAnswered: return "not answered"
+            case .denied: return "off"
+            case .restricted: return "restricted"
+            case .whileUsing: return "allowed while using"
+            case .always: return "allowed"
+            case .unknown: return "unknown"
+            }
+        }
+    }
+
+    /// Watch clock.
+    var sentAt: Date
+    var build: String
+    var health: WatchHealthAccess
+    var location: Location
+
+    /// Each thing that stops a run recording what it should, with how to fix it. Empty when the
+    /// Watch may record and save everything.
+    var problems: [String] {
+        var found: [String] = []
+        switch health.launchDecision(canShowSheet: false) {
+        case .start: break
+        case .startWithoutRoute(let reason), .stop(let reason): found.append(reason)
+        case .ask: found.append("The Watch's Health sheet is unanswered. Open RunExporter on the Watch.")
+        }
+        switch location {
+        case .whileUsing, .always:
+            break
+        case .notAnswered:
+            found.append("Location isn't allowed on the Watch yet, so runs record no GPS route. Open "
+                         + "RunExporter on the Watch and allow location.")
+        case .denied, .restricted:
+            found.append("Location is off for RunExporter on the Watch, so runs record no GPS route. "
+                         + "Turn it on in the Watch's Settings → Privacy & Security → Location Services.")
+        case .unknown:
+            found.append("The Watch reported a location permission this build does not know.")
+        }
+        return found
+    }
+
+    func encoded() throws -> Data { try JSONEncoder().encode(self) }
+    static func decode(_ data: Data) throws -> WatchAccessReport {
+        try JSONDecoder().decode(WatchAccessReport.self, from: data)
+    }
+}
+
+/// Whether a change in the Watch's location permission should start the route now.
+///
+/// A real run found 2026-12-02: location was allowed during the run, and the app only logged it.
+enum WatchRouteStart {
+    /// - Parameters:
+    ///   - routeStarted: GPS is already on for this run; a second route would split its points.
+    ///   - healthAllowsRoute: the run's launch found Workout Routes allowed. Without it there is
+    ///     nowhere to save the points, so GPS stays off whatever location says.
+    static func onLocationPermission(_ status: CLAuthorizationStatus, isRunning: Bool,
+                                     routeStarted: Bool, healthAllowsRoute: Bool) -> Bool {
+        guard isRunning, !routeStarted, healthAllowsRoute else { return false }
+        switch status {
+        case .authorizedWhenInUse, .authorizedAlways: return true
+        case .notDetermined, .denied, .restricted: return false
+        @unknown default: return false
+        }
     }
 }

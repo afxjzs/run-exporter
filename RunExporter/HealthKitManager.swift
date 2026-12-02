@@ -30,9 +30,12 @@ enum HealthKitError: Error, LocalizedError {
     /// A quantity came back in a unit that cannot be converted to the one asked for. Converting
     /// anyway would trap; guessing would put a wrong number in the export.
     case incompatibleUnit(type: String, unit: String)
+    /// `statusForAuthorizationRequest` answered `unknown`: HealthKit could not say.
+    case authorizationUnknown
     var errorDescription: String? {
         switch self {
         case .notAvailable: return "HealthKit is not available on this device."
+        case .authorizationUnknown: return "HealthKit could not say whether anything is unanswered."
         case .incompatibleUnit(let type, let unit):
             return "A \(type) sample could not be read in \(unit)."
         }
@@ -140,6 +143,23 @@ final class HealthKitManager {
         guard isAvailable else { throw HealthKitError.notAvailable }
         return try await HealthAccessLog.request(context, store: store, share: shareTypes(),
                                                  read: readTypes())
+    }
+
+    /// Whether this phone may write workouts, which starting the Watch's workout needs. HealthKit
+    /// does answer this truthfully; it never says whether a type may be *read*.
+    func workoutSharingStatus() -> HKAuthorizationStatus {
+        store.authorizationStatus(for: HKObjectType.workoutType())
+    }
+
+    /// Whether asking again would show the Health sheet: true when some type is unanswered.
+    func healthSheetWouldShow() async throws -> Bool {
+        guard isAvailable else { throw HealthKitError.notAvailable }
+        switch try await store.statusForAuthorizationRequest(toShare: shareTypes(), read: readTypes()) {
+        case .shouldRequest: return true
+        case .unnecessary: return false
+        case .unknown: throw HealthKitError.authorizationUnknown
+        @unknown default: throw HealthKitError.authorizationUnknown
+        }
     }
 
     // MARK: - Generic async sample query

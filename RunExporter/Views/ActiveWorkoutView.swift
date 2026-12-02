@@ -586,8 +586,11 @@ struct ActiveWorkoutView: View {
                       systemImage: "exclamationmark.applewatch")
         case .connected:
             TimelineView(.periodic(from: .now, by: 1)) { context in
-                watchLine(watchConnectedText(now: context.date),
-                          systemImage: "applewatch.radiowaves.left.and.right")
+                VStack(spacing: 6) {
+                    watchLine(watchConnectedText(now: context.date),
+                              systemImage: "applewatch.radiowaves.left.and.right")
+                    watchGPSLine
+                }
             }
         case .failed, .disconnected:
             VStack(spacing: 8) {
@@ -606,6 +609,28 @@ struct ActiveWorkoutView: View {
         guard model?.intensity != .easyAerobicObservation,
               case let .current(bpm) = liveHeartRate(now: now) else { return "Watch recording" }
         return "Watch recording · \(Display.heartRate(bpm))"
+    }
+
+    /// The Watch's GPS, from its latest status (`WatchRouteState`). Nothing until a status has
+    /// arrived: before that there is no answer to give. A route that is not being recorded is said
+    /// on a dark band, so it reads on every phase color: a real run found 2026-12-02 lost its whole route
+    /// while this screen showed nothing wrong.
+    @ViewBuilder
+    private var watchGPSLine: some View {
+        if let status = watchLink.latestStatus, let line = WatchRouteState.phoneLine(status.route) {
+            if line.isWarning {
+                Label(line.text, systemImage: "location.slash.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                watchLine(line.text, systemImage: "location")
+            }
+        }
     }
 
     private func liveHeartRate(now: Date) -> LiveHeartRate {

@@ -323,7 +323,8 @@ Notes:
 ## Using the app
 
 1. Launch. On **Export Data**, tap **Grant Health Access** and allow the requested types in the
-   Health sheet. Once granted, the section shrinks to a green "Health access" check under Export.
+   Health sheet. Once asked, the section shrinks to a line under Export pointing to
+   **Settings → Health & GPS access**, which checks access by reading your newest runs (below).
 2. The export covers the **last 15 workouts** by default: from the start of the oldest of them
    until now. **Options** (collapsed) holds the rest. Under **Range**, change the count, or choose
    **Date range** for a **Start** (remembered across launches) and an **End** (reset to now each
@@ -520,7 +521,11 @@ kept on the `prototype/history-redesign` branch, never merged).
   "Needs 3 … You have N." instead of drawing a line. Both read the export's own leg derivation
   (`RecordedRun`) and `AerobicAnalysis`, so they cannot disagree with the export.
 - **Each card** shows the route as a still map fitted to it, the day, the kind, a **Not logged**
-  badge when there is no log, and plan, miles, time and average heart rate.
+  badge when there is no log, and plan, miles, time and average heart rate. Routes are read two at
+  a time (`RouteLoader`). A route that could not be read says why on the card, is logged to
+  `Documents/history-routes-phone.log`, and is read again the next time the card appears. Until
+  2026-12-02 every card read at once and a failure stuck until the app was quit; on the owner's
+  phone most cards then failed for routes the export read in full the same day.
 - **A run's detail** starts with a map you can move, running pace, efficiency, running heart rate
   next to the whole workout's, the run's kind (changeable there, for that run only), and every leg
   with its time, distance, pace and heart rate start → end. The older sections follow.
@@ -790,9 +795,21 @@ Three companion files, kept separate because they answer different questions:
   misdirected a real diagnosis; see MISTAKES.md.)
 
 - **HealthKit read permission is opaque.** iOS does not tell an app whether read access was
-  granted for privacy reasons, so the green "Health access" check means *requested*. Missing data can mean
-  permission denied, type unavailable on this OS, or simply no samples exist. Re-check toggles in
-  the Health app under Sharing if something you expected is absent.
+  granted, for privacy reasons. Until 2026-12-02 the Export screen showed a green "Health access"
+  check that meant only *asked*. **Settings → Health & GPS access** checks instead:
+  - **This iPhone:** it reads the newest runs' route and heart rate when it opens and says what came
+    back ("Route read from your Mon, Nov 2 run: 1,850 GPS points", invented figures), or why nothing did. It also
+    gives HealthKit's own answer for writing workouts, which the phone needs to start the Watch's
+    workout; HealthKit does report write access truthfully.
+  - **Apple Watch:** the Watch app's own report of its Health answers and its location permission,
+    dated, because the phone sees the Watch only when it reports. A location permission the Watch
+    has not answered means runs record no route; a Watch reinstall resets it (LEARNINGS.md). Watch
+    builds before 2026-12-02 send no report.
+  - **Ask for Health access again** brings back the Health sheet when something on it is
+    unanswered. When nothing is, iOS will not show it, and the screen says where answers are changed.
+- **The Watch's GPS is on the run screen.** Below "Watch recording", the phone shows the Watch's GPS
+  when it is not recording a route: "waiting for a fix" at the start, or, on a dark band, why there
+  is no route. If location is allowed on the Watch during the run, GPS starts then.
 - **Running dynamics** (power, stride length, ground contact time, vertical oscillation) generally
   only exist for workouts recorded with a recent Apple Watch and may be absent for older runs.
 - **`runningCadence`** is not a standard HealthKit quantity identifier on current SDKs; it is
